@@ -1,0 +1,1 @@
+"Hi, I am Ganesh. I am part of the AgriSaathi project team." | Out-File team-introductions
