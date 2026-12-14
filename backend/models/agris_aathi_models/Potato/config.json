@@ -1,0 +1,28 @@
+{
+ "arch": "convnext_small",
+ "classes": [
+  "Early_blight",
+  "Healthy",
+  "Late_blight"
+ ],
+ "image_size": 224,
+ "mean": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "std": [
+  0.229,
+  0.224,
+  0.225
+ ],
+ "kind": "disease",
+ "labels": [
+  "Early Blight",
+  "Healthy",
+  "Late Blight"
+ ],
+ "accuracy": 0.9595,
+ "macro_f1": 0.9712,
+ "test_images": 247
+}
