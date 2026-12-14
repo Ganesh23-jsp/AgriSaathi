@@ -1,0 +1,48 @@
+{
+ "arch": "convnext_small",
+ "classes": [
+  "Bacterial_spot",
+  "Early_blight",
+  "Fusarium_wilt",
+  "Healthy",
+  "Late_blight",
+  "Leaf_miner",
+  "Leaf_mold",
+  "Mosaic_virus",
+  "Septoria_leaf_spot",
+  "Spider_mites",
+  "Target_spot",
+  "Verticillium_wilt",
+  "Yellow_leaf_curl_virus"
+ ],
+ "image_size": 224,
+ "mean": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "std": [
+  0.229,
+  0.224,
+  0.225
+ ],
+ "kind": "disease",
+ "labels": [
+  "Bacterial Spot",
+  "Early Blight",
+  "Fusarium Wilt",
+  "Healthy",
+  "Late Blight",
+  "Leaf Miner",
+  "Leaf Mold",
+  "Mosaic Virus",
+  "Septoria Leaf Spot",
+  "Spider Mites",
+  "Target Spot",
+  "Verticillium Wilt",
+  "Yellow Leaf Curl Virus"
+ ],
+ "accuracy": 0.9343,
+ "macro_f1": 0.9322,
+ "test_images": 1796
+}
