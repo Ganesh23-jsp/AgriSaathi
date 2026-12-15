@@ -1,0 +1,409 @@
+﻿import json
+from pathlib import Path
+
+import chromadb
+from sentence_transformers import SentenceTransformer
+
+
+BASE_DIR = Path(__file__).parent
+
+JSON_PATH = BASE_DIR / "data" / "knowledge_documents.json"
+
+VECTOR_DB_PATH = BASE_DIR / "vector_db"
+
+COLLECTION_NAME = "agris_aathi_knowledge"
+
+MODEL_NAME = "intfloat/multilingual-e5-small"
+
+
+def build_database():
+
+    print("Loading knowledge documents...")
+
+    with open(JSON_PATH, "r", encoding="utf-8") as file:
+        documents = json.load(file)
+
+    if not documents:
+        raise ValueError("No knowledge documents found.")
+
+    print("Total documents:", len(documents))
+
+    print("\nLoading embedding model...")
+
+    model = SentenceTransformer(
+        MODEL_NAME,
+        device="cpu"
+    )
+
+    client = chromadb.PersistentClient(
+        path=str(VECTOR_DB_PATH)
+    )
+
+    # Rebuild this collection to avoid duplicate or stale records.
+    existing = client.get_collection(COLLECTION_NAME) if any(
+        item.name == COLLECTION_NAME
+        for item in client.list_collections()
+    ) else None
+
+    if existing is not None:
+        client.delete_collection(COLLECTION_NAME)
+
+    collection = client.create_collection(
+        name=COLLECTION_NAME,
+        metadata={"description": "AgriSaathi crop disease knowledge"}
+    )
+
+    ids = []
+    texts = []
+    metadatas = []
+
+    for document in documents:
+
+        ids.append(document["id"])
+
+        texts.append(
+            "passage: " + document["text"]
+        )
+
+        metadatas.append(document["metadata"])
+
+    print("\nGenerating embeddings...")
+
+    embeddings = model.encode(
+        texts,
+        batch_size=2,
+        normalize_embeddings=True,
+        convert_to_numpy=True,
+        show_progress_bar=True
+    )
+
+    print("\nStoring documents in ChromaDB...")
+
+    collection.add(
+        ids=ids,
+        documents=texts,
+        embeddings=embeddings.tolist(),
+        metadatas=metadatas
+    )
+
+    print("\nVector database created successfully!")
+    print("Collection:", COLLECTION_NAME)
+    print("Stored records:", collection.count())
+    print("Database location:", VECTOR_DB_PATH)
+
+
+if __name__ == "__main__":
+    build_database()
+
+from pathlib import Path
+import re
+
+import chromadb
+from sentence_transformers import SentenceTransformer
+
+
+BASE_DIR = Path(__file__).resolve().parent
+
+DB_PATH = BASE_DIR / "vector_db"
+
+COLLECTION_NAME = "agris_aathi_knowledge"
+
+MODEL_NAME = "intfloat/multilingual-e5-small"
+
+RRF_K = 60
+
+KEYWORD_WEIGHT = 2.0
+VECTOR_WEIGHT = 1.0
+
+
+TESTS = [
+    {
+        "crop": "Tomato",
+        "expected": "AGRI-001",
+        "query": "à°¨à°¾ à°Ÿà°®à°¾à°Ÿà°¾ à°ªà°¾à°¤ à°†à°•à±à°²à°ªà±ˆ à°µà°²à°¯à°¾à°²à±à°²à°¾à°‚à°Ÿà°¿ à°—à±‹à°§à±à°® à°®à°šà±à°šà°²à± à°‰à°¨à±à°¨à°¾à°¯à°¿.",
+    },
+    {
+        "crop": "Tomato",
+        "expected": "AGRI-001",
+        "query": "Older tomato leaves have brown spots with concentric rings.",
+    },
+    {
+        "crop": "Potato",
+        "expected": "AGRI-003",
+        "query": "à°¬à°‚à°—à°¾à°³à°¾à°¦à±à°‚à°ª à°ªà°¾à°¤ à°†à°•à±à°²à°ªà±ˆ à°µà°²à°¯à°¾à°²à±à°²à°¾à°‚à°Ÿà°¿ à°—à±‹à°§à±à°® à°®à°šà±à°šà°²à± à°•à°¨à°¿à°ªà°¿à°¸à±à°¤à±à°¨à±à°¨à°¾à°¯à°¿.",
+    },
+    {
+        "crop": "Potato",
+        "expected": "AGRI-003",
+        "query": "Older potato leaves have brown spots with concentric rings.",
+    },
+]
+
+
+TELUGU_STOPWORDS = {
+    "à°¨à°¾", "à°‰à°¨à±à°¨à°¾à°¯à°¿", "à°‰à°‚à°¦à°¿", "à°•à°¨à°¿à°ªà°¿à°¸à±à°¤à±à°¨à±à°¨à°¾à°¯à°¿",
+    "à°•à°¨à°¿à°ªà°¿à°‚à°šà°µà°šà±à°šà±", "à°…à°µà°¿", "à°®à°°à°¿à°¯à±", "à°’à°•",
+    "à°ªà±ˆ", "à°²à±‹", "à°•à±", "à°¤à±‹", "à°à°‚"
+}
+
+
+def tokenize(text):
+    words = re.findall(
+        r"[A-Za-z0-9]+|[\u0C00-\u0C7F]+",
+        text.lower()
+    )
+
+    return {
+        word for word in words
+        if len(word) > 1 and word not in TELUGU_STOPWORDS
+    }
+
+
+def extract_fields(document):
+    fields = {}
+
+    for line in document.splitlines():
+        key, separator, value = line.partition(": ")
+
+        if separator:
+            fields[key.strip()] = value.strip()
+
+    return fields
+
+
+def calculate_keyword_score(query, document):
+    query_words = tokenize(query)
+
+    fields = extract_fields(document)
+
+    weighted_fields = {
+        "search_keywords_te": 4,
+        "symptoms_te": 3,
+        "search_keywords_en": 2,
+        "symptoms": 1,
+    }
+
+    score = 0
+
+    for field, weight in weighted_fields.items():
+
+        content_words = tokenize(
+            fields.get(field, "")
+        )
+
+        matched_words = query_words.intersection(
+            content_words
+        )
+
+        score += len(matched_words) * weight
+
+    return score
+
+
+def calculate_weighted_rrf(vector_rank, keyword_rank):
+
+    vector_score = VECTOR_WEIGHT / (
+        RRF_K + vector_rank
+    )
+
+    keyword_score = KEYWORD_WEIGHT / (
+        RRF_K + keyword_rank
+    )
+
+    return vector_score + keyword_score
+
+
+def main():
+
+    print("Loading multilingual embedding model...")
+
+    model = SentenceTransformer(
+        MODEL_NAME,
+        device="cpu"
+    )
+
+    client = chromadb.PersistentClient(
+        path=str(DB_PATH)
+    )
+
+    collection = client.get_collection(
+        name=COLLECTION_NAME
+    )
+
+    print("\nDatabase connected successfully!")
+
+    total_matches = 0
+
+    for test_number, test in enumerate(TESTS, start=1):
+
+        crop = test["crop"]
+        query = test["query"]
+        expected = test["expected"]
+
+        print("\n" + "=" * 75)
+        print(f"TEST {test_number}")
+        print("Crop:", crop)
+        print("Query:", query)
+        print("Expected:", expected)
+
+        # Retrieve all documents belonging to this crop.
+        stored = collection.get(
+            where={"crop": crop},
+            include=["documents", "metadatas"]
+        )
+
+        records = []
+
+        for record_id, document, metadata in zip(
+            stored["ids"],
+            stored["documents"],
+            stored["metadatas"]
+        ):
+
+            records.append({
+                "id": record_id,
+                "document": document,
+                "metadata": metadata
+            })
+
+        # Step 1: Vector retrieval.
+        query_embedding = model.encode(
+            "query: " + query,
+            normalize_embeddings=True
+        ).tolist()
+
+        vector_results = collection.query(
+            query_embeddings=[query_embedding],
+            n_results=len(records),
+            where={"crop": crop},
+            include=["distances"]
+        )
+
+        vector_rank = {
+            record_id: rank
+            for rank, record_id in enumerate(
+                vector_results["ids"][0],
+                start=1
+            )
+        }
+
+        vector_distances = {
+            record_id: distance
+            for record_id, distance in zip(
+                vector_results["ids"][0],
+                vector_results["distances"][0]
+            )
+        }
+
+        # Step 2: Keyword retrieval.
+        for record in records:
+
+            record["keyword_score"] = calculate_keyword_score(
+                query,
+                record["document"]
+            )
+
+        keyword_sorted = sorted(
+            records,
+            key=lambda item: (
+                item["keyword_score"],
+                -vector_rank[item["id"]]
+            ),
+            reverse=True
+        )
+
+        keyword_rank = {
+            record["id"]: rank
+            for rank, record in enumerate(
+                keyword_sorted,
+                start=1
+            )
+        }
+
+        # Step 3: Weighted hybrid ranking.
+        for record in records:
+
+            record["hybrid_score"] = calculate_weighted_rrf(
+                vector_rank[record["id"]],
+                keyword_rank[record["id"]]
+            )
+
+        hybrid_sorted = sorted(
+            records,
+            key=lambda item: (
+                item["hybrid_score"],
+                item["keyword_score"],
+                -vector_rank[item["id"]]
+            ),
+            reverse=True
+        )
+
+        print("\nWEIGHTED HYBRID RANKING")
+
+        for record in hybrid_sorted:
+
+            record_id = record["id"]
+
+            print("\nRecord:", record_id)
+
+            print(
+                "Disease:",
+                record["metadata"].get("disease")
+            )
+
+            print(
+                "Vector rank:",
+                vector_rank[record_id]
+            )
+
+            print(
+                "Vector distance:",
+                round(vector_distances[record_id], 4)
+            )
+
+            print(
+                "Keyword score:",
+                record["keyword_score"]
+            )
+
+            print(
+                "Keyword rank:",
+                keyword_rank[record_id]
+            )
+
+            print(
+                "Weighted hybrid score:",
+                round(record["hybrid_score"], 8)
+            )
+
+        top_record = hybrid_sorted[0]["id"]
+
+        if top_record == expected:
+
+            total_matches += 1
+
+            print("\nWEIGHTED HYBRID RESULT: MATCH")
+
+        else:
+
+            print("\nWEIGHTED HYBRID RESULT: MISMATCH")
+
+    print("\n" + "=" * 75)
+
+    print("FINAL SUMMARY")
+
+    print("Total tests:", len(TESTS))
+
+    print("Correct matches:", total_matches)
+
+    print(
+        "Match rate:",
+        round(total_matches / len(TESTS) * 100, 2),
+        "%"
+    )
+
+    print("\nThis is an experimental retrieval test.")
+
+
+if __name__ == "__main__":
+    main()
